@@ -24,3 +24,7 @@ web/drizzle/
 # Vercel — ignore CLI cache; commit project.json for shared project link
 .vercel/*
 !.vercel/project.json
+
+# Root-level dependencies. Only web/node_modules/ was covered, so the root install showed
+# as untracked in every status.
+node_modules/
