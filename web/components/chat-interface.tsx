@@ -1,6 +1,7 @@
 'use client';
 
-import { useChat } from 'ai/react';
+import { useChat } from '@ai-sdk/react';
+import { DefaultChatTransport, type UIMessage } from 'ai';
 import { useEffect, useRef, useState } from 'react';
 import { MessageBubble } from './message-bubble';
 import { CommandChips } from './command-chips';
@@ -19,15 +20,28 @@ export function ChatInterface({ conversationId }: ChatInterfaceProps) {
   const [specialist, setSpecialist] = useState<string>('orchestrator');
   const [historyLoaded, setHistoryLoaded] = useState(false);
 
-  const { messages, input, handleInputChange, handleSubmit, isLoading, setInput, setMessages, error } =
-    useChat({
+  const [input, setInput] = useState('');
+
+  const { messages, sendMessage, status, setMessages, error } = useChat({
+    id: conversationId,
+    transport: new DefaultChatTransport({
       api: '/api/chat',
       body: { conversationId },
-      onResponse: (response) => {
+      fetch: async (url, init) => {
+        const response = await fetch(url, init);
         const s = response.headers.get('X-Blair-Specialist');
         if (s) setSpecialist(s);
+        return response;
       },
-    });
+    }),
+  });
+  const isLoading = status === 'submitted' || status === 'streaming';
+
+  function submit() {
+    if (isLoading || !input.trim()) return;
+    sendMessage({ text: input });
+    setInput('');
+  }
 
   // Slash palette state
   const showPalette = input.startsWith('/') && !input.includes(' ');
@@ -83,7 +97,7 @@ export function ChatInterface({ conversationId }: ChatInterfaceProps) {
               <MessageBubble
                 key={m.id}
                 role={m.role as 'user' | 'assistant'}
-                content={m.content}
+                content={textOf(m)}
                 specialist={m.role === 'assistant' ? specialist : undefined}
               />
             ))}
@@ -113,11 +127,11 @@ export function ChatInterface({ conversationId }: ChatInterfaceProps) {
             />
           )}
 
-          <form onSubmit={handleSubmit} className="flex-1 flex gap-3 items-end">
+          <form onSubmit={(e) => { e.preventDefault(); submit(); }} className="flex-1 flex gap-3 items-end">
             <Textarea
               ref={textareaRef}
               value={input}
-              onChange={handleInputChange}
+              onChange={(e) => setInput(e.target.value)}
               placeholder="Ask Blair anything, or type / for commands…"
               className="flex-1 bg-neutral-900 border-neutral-700 text-neutral-100 placeholder:text-neutral-600 resize-none min-h-[52px] max-h-[200px] text-sm focus:border-violet-500 focus:ring-0"
               rows={1}
@@ -130,9 +144,7 @@ export function ChatInterface({ conversationId }: ChatInterfaceProps) {
                 // Enter sends — Shift+Enter inserts a newline
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  if (!isLoading && input.trim()) {
-                    handleSubmit(e as unknown as React.FormEvent<HTMLFormElement>);
-                  }
+                  submit();
                 }
               }}
             />
@@ -155,6 +167,10 @@ export function ChatInterface({ conversationId }: ChatInterfaceProps) {
       </div>
     </div>
   );
+}
+
+function textOf(m: UIMessage) {
+  return m.parts.map((p) => (p.type === 'text' ? p.text : '')).join('');
 }
 
 function EmptyState() {

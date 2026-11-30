@@ -60,9 +60,14 @@ export const BrandUpdateSchema = z.object({
   researchSources: ResearchSourcesSchema,
 })
 
+// AI SDK UI message. Only text parts are used; other part types (step-start,
+// reasoning) are accepted and dropped. No 'system' role: the server sets it.
 export const ChatMessageSchema = z.object({
-  role: z.enum(['user', 'assistant', 'system']),
-  content: z.string().max(100000),
+  role: z.enum(['user', 'assistant']),
+  parts: z.array(z.object({
+    type: z.string().max(100),
+    text: z.string().max(100000).optional(),
+  })).max(50),
 })
 
 export const ChatRequestSchema = z.object({

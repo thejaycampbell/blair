@@ -1,6 +1,6 @@
-import { streamText } from 'ai';
-import { openai } from '@ai-sdk/openai';
+import { createUIMessageStreamResponse, streamText, toUIMessageStream } from 'ai';
 import { cookies } from 'next/headers';
+import { after } from 'next/server';
 import { eq, desc } from 'drizzle-orm';
 import { db } from '@/lib/db/client';
 import { brands, conversations, learnings, messages } from '@/lib/db/schema';
@@ -37,7 +37,12 @@ export async function POST(req: Request) {
     );
   }
 
-  const { messages: chatMessages, conversationId } = parsed.data;
+  const { conversationId } = parsed.data;
+  // Flatten UI messages to plain text. Only text parts reach the model.
+  const chatMessages = parsed.data.messages.map((m) => ({
+    role: m.role,
+    content: m.parts.map((p) => (p.type === 'text' ? p.text ?? '' : '')).join(''),
+  }));
 
   const cookieStore = await cookies();
   const brandId = cookieStore.get('blair_brand_id')?.value;
@@ -55,9 +60,7 @@ export async function POST(req: Request) {
     .orderBy(desc(learnings.createdAt))
     .limit(20);
 
-  const lastUserMessage: { role: string; content: string } = chatMessages.findLast(
-    (m: { role: string }) => m.role === 'user'
-  ) ?? { role: 'user', content: '' };
+  const lastUserMessage = chatMessages.findLast((m) => m.role === 'user') ?? { role: 'user', content: '' };
 
   const specialist = detectSpecialist(lastUserMessage.content);
   const specialistPrompt = SPECIALIST_PROMPTS[specialist] ?? SPECIALIST_PROMPTS.orchestrator;
@@ -89,60 +92,73 @@ ${brandContext}`;
 
   const result = streamText({
     model: getModel(),
-    system: systemPrompt,
+    instructions: systemPrompt,
     messages: chatMessages,
     onError: ({ error }) => {
       console.error('[Blair] streamText error:', error);
     },
-    onFinish: async ({ text }) => {
+    onEnd: async ({ text }) => {
       if (!conversationId) return;
-
-      // Persist assistant message
-      await db.insert(messages).values({
-        brandId,
-        conversationId,
-        role: 'assistant',
-        content: text,
-        specialist,
-      });
-
-      // Auto-title the conversation from first user message if still "New chat"
-      const [conv] = await db
-        .select()
-        .from(conversations)
-        .where(eq(conversations.id, conversationId))
-        .limit(1);
-
-      if (conv?.title === 'New chat') {
-        const title = lastUserMessage.content.slice(0, 60).trim();
-        await db
-          .update(conversations)
-          .set({ title, updatedAt: new Date(), specialist })
-          .where(eq(conversations.id, conversationId));
-      } else if (conv) {
-        // Keep updatedAt fresh so it sorts to top
-        await db
-          .update(conversations)
-          .set({ updatedAt: new Date(), specialist })
-          .where(eq(conversations.id, conversationId));
-      }
-
-      // Log to learnings if user made a correction
-      if (specialist === 'learn') {
-        await db.insert(learnings).values({
+      // The SDK swallows errors thrown here, so log them ourselves.
+      try {
+        // Persist assistant message
+        await db.insert(messages).values({
           brandId,
-          learning: text.slice(0, 500),
+          conversationId,
+          role: 'assistant',
+          content: text,
+          specialist,
         });
+
+        // Auto-title the conversation from first user message if still "New chat"
+        const [conv] = await db
+          .select()
+          .from(conversations)
+          .where(eq(conversations.id, conversationId))
+          .limit(1);
+
+        if (conv?.title === 'New chat') {
+          const title = lastUserMessage.content.slice(0, 60).trim();
+          await db
+            .update(conversations)
+            .set({ title, updatedAt: new Date(), specialist })
+            .where(eq(conversations.id, conversationId));
+        } else if (conv) {
+          // Keep updatedAt fresh so it sorts to top
+          await db
+            .update(conversations)
+            .set({ updatedAt: new Date(), specialist })
+            .where(eq(conversations.id, conversationId));
+        }
+
+        // Log to learnings if user made a correction
+        if (specialist === 'learn') {
+          await db.insert(learnings).values({
+            brandId,
+            learning: text.slice(0, 500),
+          });
+        }
+      } catch (err) {
+        console.error('[Blair] failed to persist assistant turn', { conversationId, err });
       }
     },
   });
 
-  return result.toDataStreamResponse({
+  // Run the model to the end even if the client disconnects (e.g. switches
+  // conversation), so onEnd still saves the reply. after() keeps the
+  // invocation alive until that finishes.
+  const consumed = result.consumeStream();
+  after(async () => { await consumed; });
+
+  return createUIMessageStreamResponse({
     headers: { 'X-Blair-Specialist': specialist },
-    getErrorMessage: (error) => {
-      const msg = error instanceof Error ? error.message : String(error);
-      console.error('[Blair] toDataStreamResponse error:', msg);
-      return msg;
-    },
+    stream: toUIMessageStream({
+      stream: result.stream,
+      onError: (error) => {
+        const msg = error instanceof Error ? error.message : String(error);
+        console.error('[Blair] UI message stream error:', msg);
+        return msg;
+      },
+    }),
   });
 }
