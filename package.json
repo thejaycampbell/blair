@@ -2,7 +2,13 @@
   "name": "blair-cmo",
   "version": "3.0.2",
   "description": "Blair — AI CMO agent for any AI IDE. Works with Claude Code, Cursor, and more. Strategy, campaigns, content, copy, and audits — grounded in a persistent brand profile.",
-  "keywords": ["claude-code", "ai", "marketing", "cmo", "agent"],
+  "keywords": [
+    "claude-code",
+    "ai",
+    "marketing",
+    "cmo",
+    "agent"
+  ],
   "homepage": "https://github.com/thejaycampbell/blair",
   "repository": {
     "type": "git",
@@ -14,7 +20,7 @@
     "vercel-build": "npm ci --prefix web && npm run build --prefix web"
   },
   "devDependencies": {
-    "next": "16.2.4",
+    "next": "16.4.6",
     "react": "19.2.4",
     "react-dom": "19.2.4"
   },
