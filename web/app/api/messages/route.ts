@@ -23,11 +23,11 @@ export async function GET(req: Request) {
     )
     .orderBy(asc(messages.createdAt));
 
-  // Return in useChat message format
+  // Return in useChat UI message format
   const formatted = rows.map((m) => ({
     id: m.id,
     role: m.role,
-    content: m.content,
+    parts: [{ type: 'text', text: m.content }],
   }));
 
   return Response.json(formatted);
